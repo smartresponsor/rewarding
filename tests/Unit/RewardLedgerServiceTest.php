@@ -29,6 +29,20 @@ final class RewardLedgerServiceTest extends TestCase
         self::assertCount(2, $repository->findForAccount('account-1'));
     }
 
+    public function testRedeemReplayReturnsOriginalEntryAfterBalanceIsConsumed(): void
+    {
+        $repository = new RewardInMemoryTransactionRepository();
+        $service = new RewardLedgerService($repository);
+        $at = new \DateTimeImmutable('2026-09-20T12:00:00+00:00');
+        $service->earn('tx-1', 'account-1', 40, 'earn-1', $at, 0);
+        $redeemed = $service->redeem('tx-2', 'account-1', 40, 'redeem-1', $at, 1, 'order-1');
+        $replayed = $service->redeem('tx-ignored', 'account-1', 40, 'redeem-1', $at, 2, 'order-1');
+
+        self::assertSame($redeemed, $replayed);
+        self::assertSame(0, $service->balance('account-1'));
+        self::assertCount(2, $repository->findForAccount('account-1'));
+    }
+
     public function testIdempotencyKeyCannotBeReusedForDifferentMutation(): void
     {
         $repository = new RewardInMemoryTransactionRepository();
