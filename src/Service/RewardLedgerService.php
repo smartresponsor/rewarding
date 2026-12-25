@@ -63,11 +63,16 @@ final readonly class RewardLedgerService
         if (0 === $points) {
             throw new \InvalidArgumentException('Adjustment points must not be zero.');
         }
+        $candidate = new RewardTransactionEntity($transactionId, $accountId, $expectedVersion + 1, RewardTransactionType::Adjust, $points, $idempotencyKey, $occurredAt, $reference);
+        $existing = $this->existingMutation($candidate);
+        if (null !== $existing) {
+            return $existing;
+        }
         if ($points < 0 && $this->balance($accountId) < abs($points)) {
             throw new RewardInsufficientBalanceException('Reward adjustment exceeds the available points balance.');
         }
 
-        return $this->appendIdempotently(new RewardTransactionEntity($transactionId, $accountId, $expectedVersion + 1, RewardTransactionType::Adjust, $points, $idempotencyKey, $occurredAt, $reference), $expectedVersion);
+        return $this->transactions->append($candidate, $expectedVersion);
     }
 
     /** Appends the exact opposite of a prior ledger entry and links the reversal to its source. */
@@ -79,12 +84,8 @@ final readonly class RewardLedgerService
         }
 
         $candidate = new RewardTransactionEntity($transactionId, $original->accountId, $expectedVersion + 1, RewardTransactionType::Reverse, -$original->points, $idempotencyKey, $occurredAt, $original->reference, $original->id);
-        $existing = $this->transactions->findByIdempotencyKey($original->accountId, $idempotencyKey);
+        $existing = $this->existingMutation($candidate);
         if (null !== $existing) {
-            if ($existing->fingerprint() !== $candidate->fingerprint()) {
-                throw new RewardIdempotencyConflictException('Reward idempotency key was reused with different mutation data.');
-            }
-
             return $existing;
         }
         if (null !== $this->transactions->findReversalOf($original->id)) {
@@ -99,24 +100,33 @@ final readonly class RewardLedgerService
 
     private function debit(RewardTransactionType $type, string $transactionId, string $accountId, int $points, string $idempotencyKey, \DateTimeImmutable $occurredAt, int $expectedVersion, ?string $reference): RewardTransactionEntity
     {
+        $candidate = new RewardTransactionEntity($transactionId, $accountId, $expectedVersion + 1, $type, -$points, $idempotencyKey, $occurredAt, $reference);
+        $existing = $this->existingMutation($candidate);
+        if (null !== $existing) {
+            return $existing;
+        }
         if ($this->balance($accountId) < $points) {
             throw new RewardInsufficientBalanceException('Reward debit exceeds the available points balance.');
         }
 
-        return $this->appendIdempotently(new RewardTransactionEntity($transactionId, $accountId, $expectedVersion + 1, $type, -$points, $idempotencyKey, $occurredAt, $reference), $expectedVersion);
+        return $this->transactions->append($candidate, $expectedVersion);
     }
 
     private function appendIdempotently(RewardTransactionEntity $candidate, int $expectedVersion): RewardTransactionEntity
     {
-        $existing = $this->transactions->findByIdempotencyKey($candidate->accountId, $candidate->idempotencyKey);
-        if (null !== $existing) {
-            if ($existing->fingerprint() !== $candidate->fingerprint()) {
-                throw new RewardIdempotencyConflictException('Reward idempotency key was reused with different mutation data.');
-            }
+        return $this->existingMutation($candidate) ?? $this->transactions->append($candidate, $expectedVersion);
+    }
 
-            return $existing;
+    private function existingMutation(RewardTransactionEntity $candidate): ?RewardTransactionEntity
+    {
+        $existing = $this->transactions->findByIdempotencyKey($candidate->accountId, $candidate->idempotencyKey);
+        if (null === $existing) {
+            return null;
+        }
+        if (!$existing->sameStoredMutation($candidate)) {
+            throw new RewardIdempotencyConflictException('Reward idempotency key was reused with different mutation data.');
         }
 
-        return $this->transactions->append($candidate, $expectedVersion);
+        return $existing;
     }
 }

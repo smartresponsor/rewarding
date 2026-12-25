@@ -68,4 +68,14 @@ final readonly class RewardTransactionEntity
             $this->reversesTransactionId ?? '',
         ]));
     }
+
+    /** Compares the stored mutation. Generated id, version, and time are ignored. Null and empty text match. */
+    public function sameStoredMutation(self $other): bool
+    {
+        return $this->accountId === $other->accountId
+            && $this->type === $other->type
+            && $this->points === $other->points
+            && ($this->reference ?? '') === ($other->reference ?? '')
+            && ($this->reversesTransactionId ?? '') === ($other->reversesTransactionId ?? '');
+    }
 }
