@@ -8,7 +8,9 @@ use App\Rewarding\Entity\RewardTransactionEntity;
 use App\Rewarding\Enum\RewardTransactionType;
 use App\Rewarding\Exception\RewardConcurrencyException;
 use App\Rewarding\Exception\RewardIdempotencyConflictException;
+use App\Rewarding\Exception\RewardInsufficientBalanceException;
 use App\Rewarding\Repository\RewardTransactionRepository;
+use App\Rewarding\Service\RewardLedgerService;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Driver\Exception as DriverExceptionInterface;
 use Doctrine\DBAL\DriverManager;
@@ -171,6 +173,34 @@ final class RewardTransactionRepositoryTest extends TestCase
 
         $this->expectException(RewardConcurrencyException::class);
         $this->repository->append($collision, 0);
+    }
+
+    public function testServiceReplayResolvesBeforeBalanceOnSqlite(): void
+    {
+        $service = new RewardLedgerService($this->repository);
+        $at = new \DateTimeImmutable('2026-09-20T12:00:00+00:00');
+        $service->earn('tx-1', 'account-1', 40, 'earn-1', $at, 0);
+        $redeemed = $service->redeem('tx-2', 'account-1', 40, 'redeem-1', $at, 1, 'order-1');
+        $replayed = $service->redeem('tx-ignored', 'account-1', 40, 'redeem-1', $at, 0, 'order-1');
+
+        self::assertSame($redeemed->id, $replayed->id);
+        self::assertSame(0, $service->balance('account-1'));
+        self::assertCount(2, $this->repository->findForAccount('account-1'));
+
+        try {
+            $service->redeem('tx-3', 'account-1', 41, 'redeem-1', $at, 2, 'order-1');
+            self::fail('Expected an idempotency conflict.');
+        } catch (RewardIdempotencyConflictException) {
+            self::assertSame(0, $service->balance('account-1'));
+            self::assertCount(2, $this->repository->findForAccount('account-1'));
+        }
+
+        try {
+            $service->expire('tx-4', 'account-1', 1, 'expire-new', $at, 2);
+            self::fail('Expected insufficient balance.');
+        } catch (RewardInsufficientBalanceException) {
+            self::assertCount(2, $this->repository->findForAccount('account-1'));
+        }
     }
 
     public function testFindByIdempotencyKeyReturnsPersistedEntryAndMissingValue(): void
