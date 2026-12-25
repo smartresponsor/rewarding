@@ -203,6 +203,39 @@ final class RewardTransactionRepositoryTest extends TestCase
         }
     }
 
+    public function testPipeDelimitedReversalConflictAndNewKeyPersistOnSqlite(): void
+    {
+        $service = new RewardLedgerService($this->repository);
+        $at = new \DateTimeImmutable('2026-09-20T12:00:00+00:00');
+        $later = new \DateTimeImmutable('2026-09-21T12:00:00+00:00');
+        $service->earn('a|b', 'account-1', 1, 'earn-ab', $at, 0, 'x');
+        $service->earn('b', 'account-1', 1, 'earn-b', $at, 1, 'x|a');
+        $first = $service->reverse('rev-1', 'a|b', 'same', $at, 2);
+        $replayed = $service->reverse('rev-ignored', 'a|b', 'same', $later, 9);
+
+        self::assertSame('rev-1', $replayed->id);
+        self::assertSame($first->ledgerVersion, $replayed->ledgerVersion);
+        self::assertSame('a|b', $replayed->reversesTransactionId);
+        self::assertSame(1, $service->balance('account-1'));
+
+        try {
+            $service->reverse('rev-2', 'b', 'same', $later, 3);
+            self::fail('Expected an idempotency conflict for a different reversal.');
+        } catch (RewardIdempotencyConflictException) {
+            self::assertSame(1, $service->balance('account-1'));
+            self::assertCount(3, $this->repository->findForAccount('account-1'));
+        }
+
+        $second = $service->reverse('rev-2', 'b', 'same-other', $later, 3);
+
+        self::assertSame('b', $second->reversesTransactionId);
+        self::assertSame(4, $second->ledgerVersion);
+        self::assertSame(0, $service->balance('account-1'));
+        self::assertCount(4, $this->repository->findForAccount('account-1'));
+        self::assertSame('rev-1', $this->repository->findByIdempotencyKey('account-1', 'same')?->id);
+        self::assertSame('rev-2', $this->repository->findReversalOf('b')?->id);
+    }
+
     public function testFindByIdempotencyKeyReturnsPersistedEntryAndMissingValue(): void
     {
         $this->repository->append($this->transaction('tx-1', 1, 'earn-1', 100), 0);

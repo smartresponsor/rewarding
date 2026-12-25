@@ -120,7 +120,7 @@ final readonly class RewardTransactionRepository implements RewardTransactionRep
 
     private function resolveIdempotentReplay(RewardTransactionEntity $existing, RewardTransactionEntity $candidate): RewardTransactionEntity
     {
-        if ($existing->fingerprint() !== $candidate->fingerprint()) {
+        if (!$existing->sameStoredMutation($candidate)) {
             throw new RewardIdempotencyConflictException('Reward idempotency key was reused with different mutation data.');
         }
 

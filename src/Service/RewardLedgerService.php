@@ -123,7 +123,7 @@ final readonly class RewardLedgerService
         if (null === $existing) {
             return null;
         }
-        if ($existing->fingerprint() !== $candidate->fingerprint()) {
+        if (!$existing->sameStoredMutation($candidate)) {
             throw new RewardIdempotencyConflictException('Reward idempotency key was reused with different mutation data.');
         }
 
