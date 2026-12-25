@@ -101,4 +101,74 @@ final class RewardEntityTest extends TestCase
             }
         }
     }
+
+    public function testPaddedIdentityIsPreserved(): void
+    {
+        $at = new \DateTimeImmutable('2026-09-22T12:00:00+00:00');
+        $account = new RewardAccountEntity(' account-1 ', ' member-1 ', $at);
+        $transaction = new RewardTransactionEntity(
+            ' tx-1 ',
+            $account->id,
+            2,
+            RewardTransactionType::Earn,
+            1,
+            ' earn-1 ',
+            $at,
+            ' order-1 ',
+            ' tx-0 ',
+        );
+
+        self::assertSame(' account-1 ', $account->id);
+        self::assertSame(' member-1 ', $account->memberReference);
+        self::assertSame($at, $account->createdAt);
+        self::assertSame(' tx-1 ', $transaction->id);
+        self::assertSame(' account-1 ', $transaction->accountId);
+        self::assertSame(2, $transaction->ledgerVersion);
+        self::assertSame(' earn-1 ', $transaction->idempotencyKey);
+        self::assertSame(
+            hash('sha256', ' account-1 |earn|1| order-1 | tx-0 '),
+            $transaction->fingerprint(),
+        );
+    }
+
+    public function testWhitespaceOnlyIdentityIsRejected(): void
+    {
+        $at = new \DateTimeImmutable('2026-09-22T12:00:00+00:00');
+        foreach (['   ', "\t", "\n"] as $blank) {
+            try {
+                new RewardAccountEntity($blank, 'member-1', $at);
+                self::fail('Expected a whitespace account id to be rejected.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertSame('Reward account id must not be empty.', $exception->getMessage());
+            }
+
+            try {
+                new RewardAccountEntity('account-1', $blank, $at);
+                self::fail('Expected a whitespace member reference to be rejected.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertSame('Reward member reference must not be empty.', $exception->getMessage());
+            }
+
+            try {
+                new RewardTransactionEntity($blank, 'account-1', 1, RewardTransactionType::Earn, 1, 'earn-1', $at);
+                self::fail('Expected a whitespace transaction id to be rejected.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertSame('Reward transaction identity fields must not be empty.', $exception->getMessage());
+            }
+
+            try {
+                new RewardTransactionEntity('tx-1', $blank, 1, RewardTransactionType::Earn, 1, 'earn-1', $at);
+                self::fail('Expected a whitespace account id to be rejected.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertSame('Reward transaction identity fields must not be empty.', $exception->getMessage());
+            }
+
+            try {
+                new RewardTransactionEntity('tx-1', 'account-1', 1, RewardTransactionType::Earn, 1, $blank, $at);
+                self::fail('Expected a whitespace idempotency key to be rejected.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertSame('Reward transaction identity fields must not be empty.', $exception->getMessage());
+            }
+        }
+    }
 }
